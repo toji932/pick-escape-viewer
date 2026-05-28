@@ -643,7 +643,7 @@ export default function FilterPanel({
                 }))
               }
             >
-              <option value="pickDesc">pick回数順</option>
+              <option value="pickDesc">Ppick率順</option>
               <option value="escapeDesc">平均逃げ数順</option>
             </select>
           </div>

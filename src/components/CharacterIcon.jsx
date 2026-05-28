@@ -12,14 +12,17 @@ export default function CharacterIcon({ characterName }) {
         src={src}
         alt={safeName}
         className="character-icon image-icon"
+        draggable="false"
         onError={() => setHasError(true)}
       />
     );
   }
 
   return (
-    <div className="character-icon">
-      {safeName ? safeName.slice(0, 1) : '?'}
+    <div className="character-icon character-icon-fallback" aria-label={safeName || '?'}>
+      <span className="character-icon-fallback-text">
+        {safeName ? safeName.slice(0, 1) : '?'}
+      </span>
     </div>
   );
 }

@@ -35,12 +35,14 @@ export function appendTotalSection(sections) {
       const current = rowMap.get(key) ?? {
         characterName: row.characterName,
         totalPickCount: 0,
+        pickableMatchCount: 0,
         barSegments: [],
         escapeWeightedSum: 0,
         escapeSampleCount: 0,
       };
 
       current.totalPickCount += row.totalPickCount ?? 0;
+      current.pickableMatchCount += row.pickableMatchCount ?? section.matchCount ?? 0;
       current.barSegments = mergeBarSegments([
         { barSegments: current.barSegments },
         { barSegments: row.barSegments ?? [] },
@@ -59,6 +61,7 @@ export function appendTotalSection(sections) {
     .map((item) => ({
       characterName: item.characterName,
       totalPickCount: item.totalPickCount,
+      pickableMatchCount: item.pickableMatchCount,
       barSegments: item.barSegments,
       averageEscape:
         item.escapeSampleCount > 0
@@ -66,7 +69,22 @@ export function appendTotalSection(sections) {
           : null,
       escapeSampleCount: item.escapeSampleCount,
     }))
-    .sort((a, b) => (b.totalPickCount ?? 0) - (a.totalPickCount ?? 0));
+    .sort((a, b) => {
+      const aDenominator = a.pickableMatchCount ?? 0;
+      const bDenominator = b.pickableMatchCount ?? 0;
+      const aRate = aDenominator > 0 ? (a.totalPickCount ?? 0) / aDenominator : -Infinity;
+      const bRate = bDenominator > 0 ? (b.totalPickCount ?? 0) / bDenominator : -Infinity;
+      const rateDiff = bRate - aRate;
+      if (rateDiff !== 0) return rateDiff;
+
+      const pickDiff = (b.totalPickCount ?? 0) - (a.totalPickCount ?? 0);
+      if (pickDiff !== 0) return pickDiff;
+
+      const escapeDiff = (b.averageEscape ?? -Infinity) - (a.averageEscape ?? -Infinity);
+      if (escapeDiff !== 0) return escapeDiff;
+
+      return String(a.characterName ?? '').localeCompare(String(b.characterName ?? ''), 'ja');
+    });
 
   return [
     ...safeSections,

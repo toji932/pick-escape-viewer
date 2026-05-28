@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { jsPDF } from 'jspdf';
 import * as htmlToImage from 'html-to-image';
+import JSZip from 'jszip';
 import FilterPanel from '../components/FilterPanel.jsx';
 import SectionCard from '../components/SectionCard.jsx';
 import SurvivorPersonaModal from '../components/SurvivorPersonaModal.jsx';
@@ -51,9 +52,34 @@ const PICK_SLOT_COLOR_BY_LABEL = {
   未判定: '#9ca3af',
 };
 
+const CHARACTER_MEMO_STORAGE_KEY = 'pickEscapeViewer.characterMemos.v1';
+
 function appendTotalSectionSafe(sections) {
   const safeSections = Array.isArray(sections) ? sections : [];
   if (!safeSections.length) return safeSections;
+
+  const PERSONA_LABELS = ['右上', '左右', '左上', '右下', '左下', '上下'];
+
+  const buildPersonaSummary = (personaCountMap, totalPickCount) =>
+    PERSONA_LABELS.map((label, orderIndex) => {
+      const count = personaCountMap.get(label) ?? 0;
+      return {
+        label,
+        count,
+        orderIndex,
+        percent: totalPickCount > 0 ? (count / totalPickCount) * 100 : 0,
+        percentText: totalPickCount > 0 ? `${((count / totalPickCount) * 100).toFixed(0)}%` : '0%',
+      };
+    })
+      .filter((item) => item.count > 0)
+      .sort((a, b) => b.count - a.count || a.orderIndex - b.orderIndex)
+      .slice(0, 2)
+      .map(({ label, count, percent, percentText }) => ({
+        label,
+        count,
+        percent,
+        percentText,
+      }));
 
   const rowMap = new Map();
   const totalMatchKeySet = new Set();
@@ -74,12 +100,15 @@ function appendTotalSectionSafe(sections) {
       const current = rowMap.get(key) ?? {
         characterName: row.characterName,
         totalPickCount: 0,
+        pickableMatchCount: 0,
         barSegmentMap: new Map(),
         escapeWeightedSum: 0,
         escapeSampleCount: 0,
+        personaCountMap: new Map(),
       };
 
       current.totalPickCount += Number(row?.totalPickCount ?? 0);
+      current.pickableMatchCount += Number(row?.pickableMatchCount ?? section.matchCount ?? 0);
 
       for (const segment of row?.barSegments ?? []) {
         const label = String(segment?.label ?? '');
@@ -87,6 +116,13 @@ function appendTotalSectionSafe(sections) {
 
         const prev = current.barSegmentMap.get(label) ?? 0;
         current.barSegmentMap.set(label, prev + Number(segment?.value ?? 0));
+      }
+
+      for (const persona of row?.personaSummary ?? []) {
+        const label = String(persona?.label ?? '');
+        if (!label) continue;
+        const prev = current.personaCountMap.get(label) ?? 0;
+        current.personaCountMap.set(label, prev + Number(persona?.count ?? 0));
       }
 
       const sampleCount = Number(row?.escapeSampleCount ?? 0);
@@ -105,6 +141,7 @@ function appendTotalSectionSafe(sections) {
     .map((item) => ({
       characterName: item.characterName,
       totalPickCount: item.totalPickCount,
+      pickableMatchCount: item.pickableMatchCount,
       barSegments: Array.from(item.barSegmentMap.entries()).map(([label, value]) => ({
         label,
         value,
@@ -114,8 +151,24 @@ function appendTotalSectionSafe(sections) {
           ? item.escapeWeightedSum / item.escapeSampleCount
           : null,
       escapeSampleCount: item.escapeSampleCount,
+      personaSummary: buildPersonaSummary(item.personaCountMap, item.totalPickCount),
     }))
-    .sort((a, b) => (b.totalPickCount ?? 0) - (a.totalPickCount ?? 0));
+    .sort((a, b) => {
+      const aDenominator = a.pickableMatchCount ?? 0;
+      const bDenominator = b.pickableMatchCount ?? 0;
+      const aRate = aDenominator > 0 ? (a.totalPickCount ?? 0) / aDenominator : -Infinity;
+      const bRate = bDenominator > 0 ? (b.totalPickCount ?? 0) / bDenominator : -Infinity;
+      const rateDiff = bRate - aRate;
+      if (rateDiff !== 0) return rateDiff;
+
+      const pickDiff = (b.totalPickCount ?? 0) - (a.totalPickCount ?? 0);
+      if (pickDiff !== 0) return pickDiff;
+
+      const escapeDiff = (b.averageEscape ?? -Infinity) - (a.averageEscape ?? -Infinity);
+      if (escapeDiff !== 0) return escapeDiff;
+
+      return String(a.characterName ?? '').localeCompare(String(b.characterName ?? ''), 'ja');
+    });
 
   return [
     ...safeSections,
@@ -272,6 +325,13 @@ function buildDisplayLabelMap(labelOrder, filters, availableSheets) {
   );
 }
 
+function sanitizeFileNamePart(value) {
+  return String(value ?? '')
+    .trim()
+    .replace(/[\/:*?"<>|]/g, '_')
+    .replace(/\s+/g, '_');
+}
+
 function buildPdfFileName(filters) {
   const parts = ['pick_escape_view'];
 
@@ -306,6 +366,11 @@ function buildPdfFileName(filters) {
   }
 
   return `${parts.join('_')}.pdf`.replace(/[\\/:*?"<>|]/g, '_');
+}
+
+function buildPngZipFileName(filters) {
+  const pdfName = buildPdfFileName(filters).replace(/\.pdf$/i, '');
+  return `${pdfName}_a4_png.zip`;
 }
 
 function formatPdfTimestamp(date = new Date()) {
@@ -387,6 +452,189 @@ function buildPdfHeaderLines(filters, availableSheets) {
 }
 
 
+
+const PNG_EXPORT_A4_WIDTH = 1414;
+const PNG_EXPORT_A4_HEIGHT = 2000;
+const PNG_EXPORT_A4_PADDING = 28;
+
+function waitForImagesToRender(root, timeoutMs = 6000) {
+  const images = Array.from(root.querySelectorAll('img'));
+  if (!images.length) return Promise.resolve();
+
+  return Promise.race([
+    Promise.all(
+      images.map((img) => {
+        if (img.complete) return Promise.resolve();
+        return new Promise((resolve) => {
+          img.addEventListener('load', resolve, { once: true });
+          img.addEventListener('error', resolve, { once: true });
+        });
+      })
+    ),
+    new Promise((resolve) => window.setTimeout(resolve, timeoutMs)),
+  ]);
+}
+
+function createPngExportHost() {
+  const host = document.createElement('div');
+  host.style.position = 'fixed';
+  host.style.left = '-20000px';
+  host.style.top = '0';
+  host.style.width = `${PNG_EXPORT_A4_WIDTH}px`;
+  host.style.pointerEvents = 'none';
+  host.style.opacity = '0';
+  host.style.zIndex = '-1';
+  document.body.appendChild(host);
+  return host;
+}
+
+function createA4PortraitPage(sectionTitle, globalPageIndex, continued = false) {
+  const page = document.createElement('div');
+  page.style.width = `${PNG_EXPORT_A4_WIDTH}px`;
+  page.style.height = `${PNG_EXPORT_A4_HEIGHT}px`;
+  page.style.boxSizing = 'border-box';
+  page.style.background = '#ffffff';
+  page.style.padding = `${PNG_EXPORT_A4_PADDING}px`;
+  page.style.display = 'flex';
+  page.style.flexDirection = 'column';
+  page.style.gap = '14px';
+  page.style.overflow = 'hidden';
+
+  const topMeta = document.createElement('div');
+  topMeta.style.display = 'flex';
+  topMeta.style.justifyContent = 'space-between';
+  topMeta.style.alignItems = 'flex-end';
+  topMeta.style.borderBottom = '1px solid #e5e7eb';
+  topMeta.style.paddingBottom = '10px';
+
+  const leftMeta = document.createElement('div');
+  const title = document.createElement('div');
+  title.textContent = continued ? `${sectionTitle}（続き）` : sectionTitle;
+  title.style.fontSize = '28px';
+  title.style.fontWeight = '700';
+  title.style.color = '#111827';
+  const sub = document.createElement('div');
+  sub.textContent = 'PNG出力 / A4縦比率';
+  sub.style.fontSize = '14px';
+  sub.style.color = '#6b7280';
+  leftMeta.appendChild(title);
+  leftMeta.appendChild(sub);
+
+  const rightMeta = document.createElement('div');
+  rightMeta.textContent = `${globalPageIndex}枚目`;
+  rightMeta.style.fontSize = '14px';
+  rightMeta.style.color = '#6b7280';
+
+  topMeta.appendChild(leftMeta);
+  topMeta.appendChild(rightMeta);
+  page.appendChild(topMeta);
+
+  return page;
+}
+
+function cloneSectionHeaderForPage(sectionEl, continued = false) {
+  const originalHeader = sectionEl.querySelector('.section-header');
+  if (!originalHeader) return null;
+  const headerClone = originalHeader.cloneNode(true);
+  const title = headerClone.querySelector('h3');
+  if (title && continued) {
+    title.textContent = `${title.textContent}（続き）`;
+  }
+  return headerClone;
+}
+
+async function renderNodeToPngBlob(element) {
+  await waitForImagesToRender(element);
+  const blob = await htmlToImage.toBlob(element, {
+    pixelRatio: 1.5,
+    backgroundColor: '#ffffff',
+    cacheBust: true,
+  });
+  if (!blob) {
+    throw new Error('PNG Blob の生成に失敗しました。');
+  }
+  return blob;
+}
+
+async function buildUniformPngPages(sourceRoot) {
+  const sectionElements = Array.from(sourceRoot.querySelectorAll('[data-pdf-section="true"]'));
+  const pageFiles = [];
+  const exportHost = createPngExportHost();
+
+  try {
+    let globalPageIndex = 0;
+
+    for (const sectionEl of sectionElements) {
+      const sectionTitle =
+        sectionEl.getAttribute('data-section-title') ||
+        sectionEl.querySelector('h3')?.textContent ||
+        'section';
+
+      const rowNodes = Array.from(sectionEl.querySelectorAll('[data-pdf-row="true"]'));
+      if (!rowNodes.length) continue;
+
+      let rowIndex = 0;
+      let sectionPageIndex = 0;
+
+      while (rowIndex < rowNodes.length) {
+        globalPageIndex += 1;
+        sectionPageIndex += 1;
+
+        const page = createA4PortraitPage(sectionTitle, globalPageIndex, sectionPageIndex > 1);
+        const sectionCard = document.createElement('section');
+        sectionCard.className = 'card section-card';
+        sectionCard.style.margin = '0';
+        sectionCard.style.flex = '1 1 auto';
+        sectionCard.style.minHeight = '0';
+        sectionCard.style.display = 'flex';
+        sectionCard.style.flexDirection = 'column';
+
+        const headerClone = cloneSectionHeaderForPage(sectionEl, sectionPageIndex > 1);
+        if (headerClone) {
+          sectionCard.appendChild(headerClone);
+        }
+
+        const rowList = document.createElement('div');
+        rowList.className = 'row-list';
+        rowList.style.flex = '1 1 auto';
+        rowList.style.minHeight = '0';
+        rowList.style.overflow = 'visible';
+        sectionCard.appendChild(rowList);
+        page.appendChild(sectionCard);
+        exportHost.appendChild(page);
+
+        let addedRows = 0;
+        while (rowIndex < rowNodes.length) {
+          const rowClone = rowNodes[rowIndex].cloneNode(true);
+          rowList.appendChild(rowClone);
+
+          const overflows = page.scrollHeight > PNG_EXPORT_A4_HEIGHT + 1;
+          if (overflows && addedRows > 0) {
+            rowList.removeChild(rowClone);
+            break;
+          }
+
+          rowIndex += 1;
+          addedRows += 1;
+
+          if (overflows && addedRows === 1) {
+            break;
+          }
+        }
+
+        const blob = await renderNodeToPngBlob(page);
+        const fileName = `${String(globalPageIndex).padStart(2, '0')}_${sanitizeFileNamePart(sectionTitle)}_${String(sectionPageIndex).padStart(2, '0')}.png`;
+        pageFiles.push({ fileName, blob });
+        exportHost.removeChild(page);
+      }
+    }
+  } finally {
+    exportHost.remove();
+  }
+
+  return pageFiles;
+}
+
 export default function PickEscapeViewPage({
   appData,
   availablePlayers,
@@ -397,10 +645,12 @@ export default function PickEscapeViewPage({
 }) {
   const [filters, setFilters] = useState(createDefaultFilters());
   const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [isExportingPngZip, setIsExportingPngZip] = useState(false);
   const [selectedPersonaTarget, setSelectedPersonaTarget] = useState(null);
   const [shareStatus, setShareStatus] = useState('');
   const [shareWarning, setShareWarning] = useState('');
   const [pendingSharedFilters, setPendingSharedFilters] = useState(null);
+  const [characterMemoByKey, setCharacterMemoByKey] = useState({});
   const pdfContainerRef = useRef(null);
 
   const availableSheets = useMemo(() => {
@@ -412,6 +662,31 @@ export default function PickEscapeViewPage({
       }))
     );
   }, [appData.datasets]);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(CHARACTER_MEMO_STORAGE_KEY);
+      if (!raw) return;
+
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        setCharacterMemoByKey(parsed);
+      }
+    } catch (error) {
+      console.error(error);
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        CHARACTER_MEMO_STORAGE_KEY,
+        JSON.stringify(characterMemoByKey)
+      );
+    } catch (error) {
+      console.error(error);
+    }
+  }, [characterMemoByKey]);
 
   useEffect(() => {
     try {
@@ -501,6 +776,21 @@ export default function PickEscapeViewPage({
     availablePickM1Values,
   ]);
 
+  const updateCharacterMemo = (memoKey, nextMemo) => {
+    setCharacterMemoByKey((prev) => {
+      const updated = { ...prev };
+      const cleanMemo = String(nextMemo ?? '').trim();
+
+      if (cleanMemo) {
+        updated[memoKey] = cleanMemo;
+      } else {
+        delete updated[memoKey];
+      }
+
+      return updated;
+    });
+  };
+
   const createSharedFilterLink = async () => {
     try {
       const url = buildSharedFilterUrl(filters);
@@ -516,6 +806,48 @@ export default function PickEscapeViewPage({
     } catch (error) {
       console.error(error);
       setShareWarning('共有リンクの作成に失敗しました。');
+    }
+  };
+
+  const exportCurrentViewToPngZip = async () => {
+    if (!pdfContainerRef.current) return;
+
+    try {
+      setIsExportingPngZip(true);
+
+      const pageFiles = await buildUniformPngPages(pdfContainerRef.current);
+
+      if (!pageFiles.length) {
+        alert('出力対象のセクションがありません。');
+        return;
+      }
+
+      const zip = new JSZip();
+      for (const pageFile of pageFiles) {
+        zip.file(pageFile.fileName, pageFile.blob);
+      }
+
+      const zipBlob = await zip.generateAsync({
+        type: 'blob',
+        compression: 'DEFLATE',
+        compressionOptions: { level: 6 },
+      });
+
+      const downloadUrl = URL.createObjectURL(zipBlob);
+      const link = document.createElement('a');
+      link.href = downloadUrl;
+      link.download = buildPngZipFileName(filters);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(downloadUrl);
+    } catch (error) {
+      console.error(error);
+      const message = error instanceof Error ? error.message : String(error);
+      alert(`PNG ZIP保存に失敗しました。コンソールを確認してください。
+${message}`);
+    } finally {
+      setIsExportingPngZip(false);
     }
   };
 
@@ -718,8 +1050,16 @@ export default function PickEscapeViewPage({
           <button
             type="button"
             className="pdf-export-button"
+            onClick={exportCurrentViewToPngZip}
+            disabled={isExportingPngZip || isExportingPdf}
+          >
+            {isExportingPngZip ? 'PNG ZIP保存中...' : '横長PNGをZIP出力'}
+          </button>
+          <button
+            type="button"
+            className="pdf-export-button"
             onClick={exportCurrentViewToPdf}
-            disabled={isExportingPdf}
+            disabled={isExportingPdf || isExportingPngZip}
           >
             {isExportingPdf ? 'PDF保存中...' : 'このビューをPDF保存'}
           </button>
@@ -749,6 +1089,8 @@ export default function PickEscapeViewPage({
                 sharedColorByLabel={viewData.sharedColorByLabel}
                 displayLabelByKey={viewData.displayLabelByKey}
                 onCharacterClick={setSelectedPersonaTarget}
+                memoByKey={characterMemoByKey}
+                onMemoChange={updateCharacterMemo}
               />
             ))
           ) : (

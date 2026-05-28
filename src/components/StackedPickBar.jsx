@@ -13,6 +13,7 @@ function clamp(value, min, max) {
 export default function StackedPickBar({
   totalPickCount,
   sectionMatchCount,
+  pickableMatchCount,
   barSegments,
   colorByLabel,
   viewMode,
@@ -21,15 +22,10 @@ export default function StackedPickBar({
   displayLabelByKey,
 }) {
   const safeTotal = Math.max(totalPickCount || 0, 0);
-  const safeSectionCount = Math.max(sectionMatchCount || 0, 1);
+  const safeDenominator = Math.max(pickableMatchCount || sectionMatchCount || 0, 1);
 
-  const totalWidthPercent = clamp((safeTotal / safeSectionCount) * 100, 0, 100);
+  const totalWidthPercent = clamp((safeTotal / safeDenominator) * 100, 0, 100);
   const orderedSegments = [...(barSegments ?? [])];
-
-  const hasAverage = Number.isFinite(averageEscape);
-  const avgLeftPercent = hasAverage
-    ? clamp((averageEscape / 4) * 100, 0, 100)
-    : 0;
 
   return (
     <div className="stacked-bar-wrap">
@@ -63,24 +59,13 @@ export default function StackedPickBar({
           })}
         </div>
 
-        <div className="avg-overlay">
-          <div className="avg-overlay-track">
-            {hasAverage ? (
-              <div
-                className="avg-overlay-dot"
-                style={{ left: `${avgLeftPercent}%` }}
-              />
-            ) : null}
-          </div>
-
-          <div className="avg-overlay-label-group">
-            <span className="avg-overlay-value">
-              {formatAverageEscape(averageEscape)}
-            </span>
-            <span className="avg-overlay-sample">
-              ({escapeSampleCount ?? 0})
-            </span>
-          </div>
+        <div
+          className="avg-overlay avg-overlay-simple"
+          title={`平均逃げ数: ${formatAverageEscape(averageEscape)}（${escapeSampleCount ?? 0}件）`}
+        >
+          <span className="avg-overlay-value">
+            {formatAverageEscape(averageEscape)}
+          </span>
         </div>
       </div>
     </div>

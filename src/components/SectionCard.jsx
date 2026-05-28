@@ -7,12 +7,18 @@ export default function SectionCard({
   sharedColorByLabel = {},
   displayLabelByKey = {},
   onCharacterClick,
+  memoByKey = {},
+  onMemoChange,
 }) {
   const rows = section?.rows ?? [];
   const sectionMatchCount = section?.matchCount ?? 0;
 
   return (
-    <section className="card section-card" data-pdf-section="true">
+    <section
+      className="card section-card"
+      data-pdf-section="true"
+      data-section-title={section?.sectionTitle ?? ""}
+    >
       <div className="section-header">
         <div>
           <h3>{section?.sectionTitle ?? ''}</h3>
@@ -33,7 +39,9 @@ export default function SectionCard({
       </div>
 
       <div className="row-list">
-        {rows.map((row, index) => (
+        {rows.map((row, index) => {
+          const memoKey = `${section?.sectionKey ?? 'section'}::${row.characterName}`;
+          return (
           <CharacterStatRow
             key={`${section?.sectionKey ?? 'section'}-${row.characterName}`}
             row={row}
@@ -43,8 +51,11 @@ export default function SectionCard({
             sectionMatchCount={sectionMatchCount}
             displayLabelByKey={displayLabelByKey}
             onCharacterClick={(characterName) => onCharacterClick?.({ characterName, section })}
+            memoText={memoByKey[memoKey] ?? ''}
+            onMemoChange={(nextMemo) => onMemoChange?.(memoKey, nextMemo)}
           />
-        ))}
+          );
+        })}
       </div>
     </section>
   );

@@ -118,18 +118,23 @@ export default function SurvivorPersonaModal({ characterName, sectionTitle, reco
                       <th>pick_M1</th>
                       <th>A</th>
                       <th>使用キャラA</th>
+                      <th>使用者A</th>
                       <th>人格A</th>
                       <th>B</th>
                       <th>使用キャラB</th>
+                      <th>使用者B</th>
                       <th>人格B</th>
                       <th>C</th>
                       <th>使用キャラC</th>
+                      <th>使用者C</th>
                       <th>人格C</th>
                       <th>D</th>
                       <th>使用キャラD</th>
+                      <th>使用者D</th>
                       <th>人格D</th>
                       <th>E</th>
                       <th>使用キャラE</th>
+                      <th>使用者E</th>
                       <th>人格特質E</th>
                     </tr>
                   </thead>
@@ -141,18 +146,23 @@ export default function SurvivorPersonaModal({ characterName, sectionTitle, reco
                         <td>{formatValue(record.pickM1)}</td>
                         <td>{formatValue(record.spawnA)}</td>
                         <td>{formatValue(record.characterA)}</td>
+                        <td>{formatValue(record.playerA)}</td>
                         <td>{formatValue(record.personaA)}</td>
                         <td>{formatValue(record.spawnB)}</td>
                         <td>{formatValue(record.characterB)}</td>
+                        <td>{formatValue(record.playerB)}</td>
                         <td>{formatValue(record.personaB)}</td>
                         <td>{formatValue(record.spawnC)}</td>
                         <td>{formatValue(record.characterC)}</td>
+                        <td>{formatValue(record.playerC)}</td>
                         <td>{formatValue(record.personaC)}</td>
                         <td>{formatValue(record.spawnD)}</td>
                         <td>{formatValue(record.characterD)}</td>
+                        <td>{formatValue(record.playerD)}</td>
                         <td>{formatValue(record.personaD)}</td>
                         <td>{formatValue(record.spawnE)}</td>
                         <td>{formatValue(record.characterE)}</td>
+                        <td>{formatValue(record.playerE)}</td>
                         <td>{formatValue(record.personaTraitE)}</td>
                       </tr>
                     ))}

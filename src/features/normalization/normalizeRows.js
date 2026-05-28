@@ -99,6 +99,7 @@ export function normalizeSheetRows(parsedSheets) {
         playerB: toText(row['使用者B']),
         playerC: toText(row['使用者C']),
         playerD: toText(row['使用者D']),
+        playerE: toText(row['使用者E']),
         personaA: toText(row['人格A']),
         personaB: toText(row['人格B']),
         personaC: toText(row['人格C']),
